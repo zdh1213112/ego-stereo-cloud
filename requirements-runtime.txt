@@ -1,0 +1,8 @@
+av==19.1.0
+mcap==1.7.0
+mcap-protobuf-support==0.6.0
+protobuf==7.37.0
+zstandard==0.26.0
+lz4==4.4.5
+rerun-sdk==0.26.2
+pyarrow==25.0.1

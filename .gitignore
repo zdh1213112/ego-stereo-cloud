@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.deps/
+.venv/
+.pytest_cache/
+.ruff_cache/
+outputs/*
+!outputs/.gitkeep
+ego_datasets/*
+!ego_datasets/.gitkeep
+*.rrd
+*.mcap
+*.pt
+*.pth
