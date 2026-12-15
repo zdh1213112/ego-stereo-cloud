@@ -1,19 +1,92 @@
 # EGO Stereo Cloud
 
-从 XHE MCAP 录像生成带原始采集时间轴的彩色局部点云。可在前左图上手动框选，或用手套检测模型自动跟随双手和附近物体。
+从 XHE MCAP 录像生成彩色点云，支持前置双目手动框选、双手动态 ROI、四目融合与 Rerun 回放。
 
-## 在本机开始
+## 1. 安装环境
+
+本项目在 Ubuntu 22.04 x86_64、Python 3.12、RTX 5060 Laptop 上做过短片段测试。默认 FFS 和手部检测使用 NVIDIA GPU。测试环境的 PyTorch 为 2.11.0+cu130，请先确认 `nvidia-smi` 可用。首次安装需要下载数 GB 的依赖。
+
+先把下面的地址替换为维护者提供的 Git 仓库地址。已经拉取代码的用户直接进入仓库根目录。
 
 ```bash
-cd /home/zdh/ego-stereo-cloud
-conda activate ffs
-sha256sum -c models/SHA256SUMS
+git clone <仓库地址> ego-stereo-cloud
+cd ego-stereo-cloud
 ```
+
+以下两种方式任选一种。建议使用新终端，避免已加载的 ROS 或其他 Python 环境向 `PYTHONPATH` 注入旧版本包。
+
+**方式 A · 已有 Python 3.12**
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt -c constraints-linux-py312.txt
+python -m pip check
+```
+
+**方式 B · Conda**
+
+```bash
+conda env create -f environment.yml
+conda activate ego-cloud
+python -m pip check
+```
+
+下次打开终端后只需重新激活对应环境。安装后可以先运行以下两条命令，不需要模型、录像或 GPU。
+
+```bash
+python scripts/check_env.py --cpu
+python -m unittest discover -s tests -v
+```
+
+`requirements.txt` 和 `requirements-runtime.txt` 记录直接依赖，`constraints-linux-py312.txt` 记录实测环境的完整包版本。其他平台、Python 或 CUDA 组合未验证。
+
+## 2. 设置模型路径
+
+模型由维护者单独提供，Git 中仅包含校验信息。把以下路径换成**当前电脑能访问的模型根目录**，其中应直接包含 `ffs/` 和 `yolo/`。网络共享目录需先挂载到本机。
+
+```bash
+export EGO_MODELS_DIR="/替换为实际模型根目录"
+```
+
+```text
+模型根目录/
+├── ffs/model_best_bp2_serialize.pth
+└── yolo/2.0_glove_25110_1204_960_best.pt
+```
+
+也可以把两个子目录复制到仓库的 `models/` 下，此时不需要设置环境变量。若之前设置过，执行 `unset EGO_MODELS_DIR` 恢复默认路径。环境变量只对当前终端及其子进程生效。
+
+| 使用场景 | 权重与环境检查 |
+|---|---|
+| 双目手动框选 | 只需 FFS，运行 `python scripts/check_env.py --gui` |
+| 双手跟踪或四目融合 | FFS 和手套权重，运行 `python scripts/check_env.py --hands` |
+| 双目无窗口导出 | 只需 FFS，运行 `python scripts/check_env.py` |
+
+默认权重在加载前会与 `models/SHA256SUMS` 核对。仅使用可信来源的权重。显式指定 `--hand-model /path/to/other.pt` 可用其他兼容的本地手套模型，该自定义文件不校验默认哈希。
+
+## 3. 准备录像并验证导出
+
+录像不随 Git 分发。将 `MCAP` 指向一份真实文件，也可以把录像放入 `ego_datasets/`。下文命令均在仓库根目录和同一个终端中运行。
+
+```bash
+export MCAP="/替换为实际路径/recording.xhe.mcap"
+test -r "$MCAP" && echo "录像可读"
+python scripts/ego_cloud.py "$MCAP" --headless --frames 10 \
+    --roi 62 54 354 256 --near 0.15 --far 1.15 --rrd outputs/check.rrd
+python scripts/view.py rrd verify outputs/check.rrd
+```
+
+首次运行会加载模型。录像有足够的同步帧时，终端应显示保存了 10 帧，校验显示 `1 file verified without error.`。重复导出会自动加序号，请使用终端实际打印的文件名校验和播放。
+
+如果暂时没有 GPU 或模型，可在导出命令中加 `--backend sgbm`，用 CPU 验证双目解码与写入。此选项仅适用于前置双目且不启用手部检测。
+
+## 4. 日常使用
 
 ### 前置双目 · 手动框选
 
 ```bash
-python scripts/ego_cloud.py ego_datasets/*0006* \
+python scripts/ego_cloud.py "$MCAP" \
     --select --near 0.15 --far 1.15
 ```
 
@@ -22,7 +95,7 @@ python scripts/ego_cloud.py ego_datasets/*0006* \
 程序会输出可复用的像素坐标。如需直接复用之前的框，可运行下面的命令。默认分辨率为 384×256，右下边界不包含在选区内。
 
 ```bash
-python scripts/ego_cloud.py ego_datasets/*0006* \
+python scripts/ego_cloud.py "$MCAP" \
     --roi 62 54 354 256 --near 0.15 --far 1.15 --headless
 ```
 
@@ -36,13 +109,16 @@ python scripts/ego_cloud.py ego_datasets/*0006* \
 前置双目快速预览可用下列命令。去掉 `--no-rrd` 即可逐帧导出。
 
 ```bash
-python scripts/ego_cloud.py ego_datasets/*0006* --hands --no-rrd
+python scripts/ego_cloud.py "$MCAP" --hands --no-rrd \
+    --margin 0.36 --near 0.15 --far 1.35
 ```
+
+双目和四目都支持 `--margin`，单位为米，默认每侧扩展 36 cm。想扩大到每侧 45 cm，可改为 `--margin 0.45`。
 
 四目高质量处理用下列命令，支持一次传入多段录像。结果保存在 `outputs/quad/`，不需要手动生成中间文件。处理速度通常低于录制帧率。
 
 ```bash
-python scripts/ego_quad.py ego_datasets/*.xhe.mcap \
+python scripts/ego_quad.py "$MCAP" \
     --margin 0.36 --near 0.15 --far 1.35
 ```
 
@@ -54,25 +130,29 @@ python scripts/ego_quad.py ego_datasets/*.xhe.mcap \
 
 ```bash
 python scripts/view.py outputs/selected/*.rrd
-python scripts/view.py outputs/quad/*0006*.rrd
+python scripts/view.py outputs/quad/*.rrd
 ```
 
 选择 `time` 时间轴。四目版的 `scene/roi` 为三维点云，`tracking` 的绿色圆圈标记跟踪中心。可用 `python scripts/view.py rrd verify 文件路径.rrd` 校验文件。导出完成前会使用 `.partial.rrd` 临时文件。内存有限时建议一次打开一份成品。
 
-## 输入、环境和模型
+## 输入和许可
 
 - 读取录制好的 MCAP。需要包含 H.264 头戴视频、对应的 KB 鱼眼标定和 `/tf_static`。前置通道为 `/camera/head/front_{left,right}/video`，四目另需 `/camera/head/side_{left,right}/video`。按时间戳配对，容差 1 ms。可直接传文件绝对路径。
-- 本机 `ego_datasets/` 下的 0006 和 0008 是本地软链接。移动原录像后需更新链接或传入新路径。模型和程序无需从原工程加载。
-- 本机使用已有的 Python 3.12 `ffs` 环境及项目本地 `.deps/`。补装本地解码与 Rerun 依赖可运行 `python -m pip install --target .deps --no-deps -r requirements-runtime.txt`。新环境可用 `conda create -n ego-cloud python=3.12 tk`、`conda activate ego-cloud` 和 `python -m pip install -r requirements.txt`。确保 PyTorch 支持本机 CUDA。交互模式需要图形桌面。
-- 两份模型在本机独立存放，不进入 Git。另行克隆后按 `models/SHA256SUMS` 中的路径放回可信的权重。FFS 使用序列化模型，只加载可信文件。
-- `models/ffs/model_best_bp2_serialize.pth` 用于双目视差。手部模型为 `models/yolo/2.0_glove_25110_1204_960_best.pt`，可用 `--hand-model` 指定其他兼容文件。
 - FFS 源码及模型的使用条件见 [原始许可](vendor/ffs/LICENSE.txt)，其中第 3.3 节列出非商业研究用途限制。
+
+## 常见问题
+
+- **找不到模型**。检查 `echo "$EGO_MODELS_DIR"`，根目录应位于 `ffs` 和 `yolo` 的上一级。校验失败时向维护者确认文件版本。
+- **CUDA 不可用**。运行 `nvidia-smi` 和 `python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available())"`，确认驱动、PyTorch 和当前环境匹配。
+- **缺少 Tk 或图形窗口打不开**。手动框选需要安装与当前 Python 匹配的 Tk，并在图形桌面运行。服务器上请用 `--headless --roi`，再把成品复制到桌面机回放。
+- **导入图形库时报错**。Ubuntu 缺少对应系统库时可安装 `sudo apt install libgl1 libglib2.0-0 libgomp1 libxkbcommon0`。若 Python 缺少 venv 或 Tk，可使用上述 Conda 方式。
+- **环境切换后仍导入旧包**。检查 `python -m pip --version`、`echo "$PYTHONPATH"` 和仓库内的旧 `.deps/`。全新克隆无需创建 `.deps/`，也不依赖维护者的 Conda 环境。
 
 ## 目录与测试
 
 | 路径 | 用途 |
 |---|---|
-| `scripts/` | 双目、四目、回放三个入口 |
+| `scripts/` | 环境检查、双目、四目和回放入口 |
 | `ego_stereo/capture.py`、`stereo.py` | 解码、同步、标定与视差 |
 | `ego_stereo/region.py`、`hands.py` | 鼠标选区和手部动态范围 |
 | `ego_stereo/filters.py`、`motion.py` | 点云滤波与防抖 |
@@ -82,6 +162,6 @@ python scripts/view.py outputs/quad/*0006*.rrd
 
 ```bash
 python -m unittest discover -s tests -v
-python scripts/ego_quad.py ego_datasets/*0006* --frames 48 --output /tmp/ego-check
+python scripts/ego_quad.py "$MCAP" --frames 48 --output /tmp/ego-check
 python scripts/view.py rrd verify /tmp/ego-check/*.rrd
 ```

@@ -5,13 +5,14 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .models import GLOVE, require_file, verify
+
 
 def hand_options(parser):
     parser.add_argument(
         "--hand-model",
         type=Path,
-        default=Path(__file__).resolve().parents[1]
-        / "models/yolo/2.0_glove_25110_1204_960_best.pt",
+        help="Override the default glove checkpoint with a trusted local file",
     )
     parser.add_argument(
         "--margin", type=float, default=0.36, help="Metres around detected hand centers"
@@ -24,7 +25,8 @@ class Hands:
 
         if args.margin <= 0:
             raise ValueError("Use a positive --margin")
-        self.detector = YOLO(str(args.hand_model))
+        weights = require_file(args.hand_model) if args.hand_model else verify(GLOVE)
+        self.detector = YOLO(str(weights))
         self.margin = args.margin
         self.near, self.far = args.near, args.far
         self.tracks = []

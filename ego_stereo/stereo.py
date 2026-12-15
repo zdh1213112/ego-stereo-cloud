@@ -3,7 +3,7 @@
 import cv2
 import numpy as np
 
-from . import ROOT
+from .models import FFS, verify
 
 
 def matcher(args):
@@ -34,7 +34,7 @@ def matcher(args):
 
     model = (
         torch.load(
-            ROOT / "models/ffs/model_best_bp2_serialize.pth",
+            verify(FFS),
             map_location="cpu",
             weights_only=False,
         )

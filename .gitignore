@@ -12,3 +12,5 @@ ego_datasets/*
 *.mcap
 *.pt
 *.pth
+
+.conda/

@@ -48,7 +48,7 @@ def process(args, stack):
     except ModuleNotFoundError as exc:
         if exc.name != "open3d":
             raise
-        raise SystemExit("当前环境缺少 Open3D，请先执行 conda activate ffs") from exc
+        raise SystemExit("当前环境缺少 Open3D，请在项目根目录执行 python -m pip install -r requirements.txt") from exc
 
     cv2.setNumThreads(4)
     raw, maps, K, b = geometry(args.path, (args.width, args.height))

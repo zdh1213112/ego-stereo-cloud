@@ -1,0 +1,10 @@
+name: ego-cloud
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - tk
+  - pip
+  - pip:
+      - -c constraints-linux-py312.txt
+      - -r requirements.txt
