@@ -1,20 +1,39 @@
 # EGO Stereo Cloud
 
-从 XHE MCAP 录像生成彩色点云，支持前置双目手动框选、双手动态 ROI、四目融合与 Rerun 回放。
+从 XHE MCAP 录像生成彩色点云，支持全场景、手动框选和双手动态 ROI。
 
-## 四目融合快速运行
+## 全场景快速运行（双目 / 四目）
 
-安装好环境并设置模型路径后，在仓库根目录执行以下命令。将示例路径换成实际的四目录像路径。
+安装好环境、配置 FFS 权重后，把下面的文件路径换成你的录像。全场景模式只需 FFS，无需手套模型、鼠标框选或指定距离。
 
 ```bash
 export MCAP="/path/to/recording.xhe.mcap"
-python scripts/check_env.py --hands
-python scripts/ego_quad.py "$MCAP" \
-    --margin 0.36 --near 0.15 --far 1.35
-python scripts/view.py outputs/quad/*.rrd
+python scripts/check_env.py
 ```
 
-四目模式使用 FFS 和 YOLO 手套权重，自动跟随双手，逐帧导出到 `outputs/quad/`。当前只有前置双目支持手动框选 `--select`。
+### 四目全场景 · 融合、去噪、防抖、导出
+
+```bash
+python scripts/ego_quad.py "$MCAP" --full-scene
+python scripts/view.py outputs/quad/*_quad_full*.rrd
+```
+
+四目逐帧离线计算，导出完成后用 Rerun 查看 `scene/cloud` 和前左彩色图 `rgb`。先试跑短片段可在第一行末尾加 `--frames 48`。省略 `--full-scene` 会使用下文的双手跟踪模式。
+
+### 前置双目全场景 · Open3D 预览
+
+```bash
+python scripts/ego_cloud.py "$MCAP" --full-scene --no-rrd
+```
+
+去掉 `--no-rrd` 即可边预览边逐帧保存到 `outputs/full/`。也可用以下命令关闭实时窗口并导出，再用 Rerun 回放。
+
+```bash
+python scripts/ego_cloud.py "$MCAP" --full-scene --headless
+python scripts/view.py outputs/full/*.rrd
+```
+
+全场景保留校正后可重建的视野，不按距离裁剪。无有效视差的点仍会剔除，四目还会去噪和去重。遮挡区可能有空洞，极远处可能有离群点。请勿将 `--full-scene` 与 `--near`、`--far`、手动选区或手部跟踪混用。
 
 ## 1. 安装环境
 
@@ -74,7 +93,8 @@ export EGO_MODELS_DIR="/替换为实际模型根目录"
 | 使用场景 | 权重与环境检查 |
 |---|---|
 | 双目手动框选 | 只需 FFS，运行 `python scripts/check_env.py --gui` |
-| 双手跟踪或四目融合 | FFS 和手套权重，运行 `python scripts/check_env.py --hands` |
+| 双目或四目全场景 | 只需 FFS，运行 `python scripts/check_env.py` |
+| 双目或四目跟踪双手 | FFS 和手套权重，运行 `python scripts/check_env.py --hands` |
 | 双目无窗口导出 | 只需 FFS，运行 `python scripts/check_env.py` |
 
 默认权重在加载前会与 `models/SHA256SUMS` 核对。仅使用可信来源的权重。显式指定 `--hand-model /path/to/other.pt` 可用其他兼容的本地手套模型，该自定义文件不校验默认哈希。
@@ -164,7 +184,7 @@ python scripts/view.py outputs/selected/*.rrd
 python scripts/view.py outputs/quad/*.rrd
 ```
 
-选择 `time` 时间轴。四目版的 `scene/roi` 为三维点云，`tracking` 的绿色圆圈标记跟踪中心。可用 `python scripts/view.py rrd verify 文件路径.rrd` 校验文件。导出完成前会使用 `.partial.rrd` 临时文件。内存有限时建议一次打开一份成品。
+选择 `time` 时间轴。四目双手模式的 `scene/roi` 为三维点云，`tracking` 的绿色圆圈标记跟踪中心。可用 `python scripts/view.py rrd verify 文件路径.rrd` 校验文件。导出完成前会使用 `.partial.rrd` 临时文件。内存有限时建议一次打开一份成品。
 
 ## 输入和许可
 
@@ -193,6 +213,6 @@ python scripts/view.py outputs/quad/*.rrd
 
 ```bash
 python -m unittest discover -s tests -v
-python scripts/ego_quad.py "$MCAP" --frames 48 --output /tmp/ego-check
+python scripts/ego_quad.py "$MCAP" --full-scene --frames 48 --output /tmp/ego-check
 python scripts/view.py rrd verify /tmp/ego-check/*.rrd
 ```

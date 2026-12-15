@@ -62,3 +62,14 @@ def matcher(args):
         return d.float().cpu().numpy().reshape(left.shape[:2])
 
     return compute
+
+
+def full_depth(disparity, x, fb):
+    """Return positive finite depth for all geometrically valid correspondences."""
+    valid = np.isfinite(disparity) & (disparity > 0) & (disparity <= x)
+    depth = np.zeros_like(disparity, dtype=np.float32)
+    with np.errstate(over="ignore"):
+        np.divide(float(fb), disparity, where=valid, out=depth)
+    valid &= np.isfinite(depth) & (depth > 0)
+    depth[~valid] = 0
+    return depth, valid

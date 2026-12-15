@@ -1,4 +1,4 @@
-"""Export four-camera, stabilized hand-centered point clouds directly from MCAP."""
+"""Export four-camera, stabilized full-scene or hand-centered point clouds directly from MCAP."""
 
 import argparse
 from contextlib import ExitStack
@@ -15,7 +15,7 @@ from .filters import History, SurfaceFilter, project
 from .hands import Hands, hand_options
 from .motion import motion, stabilized
 from .recording import begin
-from .stereo import matcher
+from .stereo import full_depth, matcher
 
 CAMERAS = (*BASE, "/camera/head/side_left", "/camera/head/side_right")
 GROUPS = ((0, 1), (2, 0), (1, 3))
@@ -48,14 +48,15 @@ class StereoView:
         self.filter = SurfaceFilter(self.pose, front, w, h)
         self.history = History(self.pose, front, w // 2, h // 2)
 
-    def estimate(self, images):
+    def estimate(self, images, full_scene=False):
         left, right = [
             cv2.remap(images[i], *m, cv2.INTER_LINEAR)
             for i, m in zip(self.indices, self.maps)
         ]
         d = self.compute(left, right)
-        z = (self.fb / np.maximum(d, 1e-6)).astype("f")
-        valid = (self.x >= d) & (z >= 0.15) & (z <= 3)
+        z, valid = full_depth(d, self.x, self.fb)
+        if not full_scene:
+            valid &= (z >= 0.15) & (z <= 3)
         if self.side:
             aligned = cv2.remap(right, self.x - d, self.y, cv2.INTER_LINEAR)
             err = cv2.blur(cv2.absdiff(left, aligned), (3, 3)).mean(axis=2)
@@ -103,7 +104,7 @@ def working_volume(path, args, tracker):
         images = [f.to_ndarray(format="rgb24") for f in frames]
         layers = []
         for view in views:
-            left, z, p, c = view.estimate(images)
+            left, z, p, c = view.estimate(images, args.full_scene)
             if view is front:
                 gray = cv2.cvtColor(left, cv2.COLOR_RGB2GRAY)
                 step = (
@@ -114,21 +115,27 @@ def working_volume(path, args, tracker):
                 if step is None:
                     step = np.eye(4)
                 previous, previous_depth = gray, z
-                bgr = cv2.cvtColor(left, cv2.COLOR_RGB2BGR)
-                tracker.update(bgr, z, ts * 1e-9)
+                if tracker is None:
+                    overlay = left
+                else:
+                    bgr = cv2.cvtColor(left, cv2.COLOR_RGB2BGR)
+                    tracker.update(bgr, z, ts * 1e-9)
+                    overlay = tracker.overlay(bgr)[:, :, ::-1].copy()
             pts, grid = view.history.update(p, c, step.astype("f"))
             layers.append((pts, c, grid))
         pts, c = fuse(layers)
-        keep = tracker.mask(pts) & (pts[:, 2] >= args.near) & (pts[:, 2] <= args.far)
-        overlay = tracker.overlay(bgr)[:, :, ::-1].copy()
-        yield step, (ts, pts[keep], c[keep], overlay)
+        if tracker is not None:
+            keep = (
+                tracker.mask(pts) & (pts[:, 2] >= args.near) & (pts[:, 2] <= args.far)
+            )
+            pts, c = pts[keep], c[keep]
+        yield step, (ts, pts, c, overlay)
 
 
 def export(path, args):
-    tracker = Hands(args)
-    target = args.output / (
-        path.name.removesuffix(".xhe.mcap") + f"_hands_{args.margin * 100:g}cm.rrd"
-    )
+    tracker = None if args.full_scene else Hands(args)
+    suffix = "_quad_full" if args.full_scene else f"_hands_{args.margin * 100:g}cm"
+    target = args.output / (path.name.removesuffix(".xhe.mcap") + suffix + ".rrd")
     count = 0
     with ExitStack() as stack:
         rr, tmp, target = begin(target, "scene", stack)
@@ -136,14 +143,22 @@ def export(path, args):
             stabilized(working_volume(path, args, tracker)), 1
         ):
             rr.set_time("time", duration=np.timedelta64(ts, "ns"))
-            rr.log("scene/roi", rr.Points3D(pts, colors=colors))
-            rr.log("tracking", rr.Image(overlay).compress(jpeg_quality=85))
+            rr.log(
+                "scene/cloud" if args.full_scene else "scene/roi",
+                rr.Points3D(pts, colors=colors),
+            )
+            rr.log(
+                "rgb" if args.full_scene else "tracking",
+                rr.Image(overlay).compress(jpeg_quality=85),
+            )
             if count == 1 or count % 100 == 0:
                 print(count, len(pts), flush=True)
     if not count:
         raise ValueError("No synchronized four-camera frames")
     tmp.replace(target)
-    print(target, count, "frames, 0/1/2 hands:", tracker.stats, flush=True)
+    print(target, count, "frames", flush=True)
+    if tracker is not None:
+        print("0/1/2 hands:", tracker.stats, flush=True)
 
 
 def main():
@@ -151,10 +166,21 @@ def main():
     parser.add_argument("paths", type=Path, nargs="+")
     parser.add_argument("--output", type=Path, default=ROOT / "outputs/quad")
     parser.add_argument("--frames", type=int, default=0)
-    parser.add_argument("--near", type=float, default=0.15)
-    parser.add_argument("--far", type=float, default=1.35)
+    parser.add_argument("--near", type=float)
+    parser.add_argument("--far", type=float)
+    parser.add_argument(
+        "--full-scene",
+        action="store_true",
+        help="All valid scene points without hand tracking or range cropping",
+    )
     hand_options(parser)
     args = parser.parse_args()
+    if args.full_scene and (args.near is not None or args.far is not None):
+        parser.error("Use --full-scene without --near or --far")
+    if args.near is None:
+        args.near = 0.15
+    if args.far is None:
+        args.far = 1.35
     if not 0.15 <= args.near < args.far <= 3 or args.frames < 0:
         parser.error("Use 0.15 <= near < far <= 3 and nonnegative frames")
     cv2.setNumThreads(4)

@@ -12,9 +12,18 @@ from ego_stereo.filters import SurfaceFilter
 from ego_stereo.motion import stabilized
 from ego_stereo.quad import fuse
 from ego_stereo.recording import begin
+from ego_stereo.stereo import full_depth
 
 
 class PipelineTests(TestCase):
+    def test_full_scene_accepts_near_and_far_but_not_invalid_matches(self):
+        d = np.array([100, 1, 0, -2, np.nan, np.inf, 101], dtype="f")
+        z, valid = full_depth(d, np.full_like(d, 100), 10)
+        np.testing.assert_array_equal(
+            valid, [True, True, False, False, False, False, False]
+        )
+        np.testing.assert_allclose(z, [0.1, 10, 0, 0, 0, 0, 0])
+
     def test_short_and_long_sequences(self):
         for n in [1, 7, 20, 21, 41, 75]:
             positions = np.sin(np.arange(n) * 0.3)

@@ -12,7 +12,7 @@ import numpy as np
 from . import ROOT
 from .capture import geometry, pairs, playback
 from .region import check_region, region_options, select_region
-from .stereo import matcher
+from .stereo import full_depth, matcher
 
 
 def start_recording(args, stack):
@@ -29,6 +29,8 @@ def start_recording(args, stack):
         / "selected"
         / f"{base}_roi_{bounds}_z{args.near:g}-{args.far:g}.rrd"
     )
+    if args.full_scene and not args.rrd:
+        target = ROOT / "outputs/full" / f"{base}_stereo_full.rrd"
     return begin(target, "camera", stack)
 
 
@@ -48,13 +50,19 @@ def process(args, stack):
     except ModuleNotFoundError as exc:
         if exc.name != "open3d":
             raise
-        raise SystemExit("当前环境缺少 Open3D，请在项目根目录执行 python -m pip install -r requirements.txt") from exc
+        raise SystemExit(
+            "当前环境缺少 Open3D，请在项目根目录执行 python -m pip install -r requirements.txt"
+        ) from exc
 
     cv2.setNumThreads(4)
     raw, maps, K, b = geometry(args.path, (args.width, args.height))
     print(f"{raw} baseline={b * 1000:.3f} mm", flush=True)
     record = not args.no_rrd and (
-        args.hands or args.select or args.roi is not None or args.rrd is not None
+        args.full_scene
+        or args.hands
+        or args.select
+        or args.roi is not None
+        or args.rrd is not None
     )
     if record:
         args.all = True
@@ -90,8 +98,9 @@ def process(args, stack):
             print("正在加载模型并计算首帧…", flush=True)
             compute = matcher(args)
         disp = compute(left, right)
-        z = K[0, 0] * b / np.maximum(disp, 1e-6)
-        valid = (x >= disp) & (z >= args.near) & (z <= args.far)
+        z, valid = full_depth(disp, x, K[0, 0] * b)
+        if not args.full_scene:
+            valid &= (z >= args.near) & (z <= args.far)
         if args.roi:
             x0, y0, x1, y1 = args.roi
             valid &= (x >= x0) & (x < x1) & (y >= y0) & (y < y1)
@@ -115,7 +124,8 @@ def process(args, stack):
                     ),
                 )
             rr.log(
-                "camera/roi", rr.Points3D(xyz.astype(np.float32), colors=left[valid])
+                "camera/cloud" if args.full_scene else "camera/roi",
+                rr.Points3D(xyz.astype(np.float32), colors=left[valid]),
             )
         cloud.points = o3d.utility.Vector3dVector(xyz)
         cloud.colors = o3d.utility.Vector3dVector(left[valid] / 255.0)
@@ -199,6 +209,11 @@ def main():
     )
     from .hands import hand_options
 
+    parser.add_argument(
+        "--full-scene",
+        action="store_true",
+        help="All valid scene points without hand tracking or range cropping",
+    )
     hand_options(parser)
     parser.add_argument(
         "--hands",
@@ -217,6 +232,16 @@ def main():
     args = parser.parse_args()
     if any(n % 32 or n < 128 for n in (args.width, args.height)):
         parser.error("Use dimensions >=128 divisible by 32")
+    if args.full_scene and (
+        args.select
+        or args.roi
+        or args.hands
+        or args.near is not None
+        or args.far is not None
+    ):
+        parser.error(
+            "Use --full-scene without --select, --roi, --hands, --near or --far"
+        )
     if args.hands and (args.roi or args.select):
         parser.error("Use --hands without a fixed ROI")
     if args.near is None:
