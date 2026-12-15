@@ -2,6 +2,20 @@
 
 从 XHE MCAP 录像生成彩色点云，支持前置双目手动框选、双手动态 ROI、四目融合与 Rerun 回放。
 
+## 四目融合快速运行
+
+安装好环境并设置模型路径后，在仓库根目录执行以下命令。将示例路径换成实际的四目录像路径。
+
+```bash
+export MCAP="/path/to/recording.xhe.mcap"
+python scripts/check_env.py --hands
+python scripts/ego_quad.py "$MCAP" \
+    --margin 0.36 --near 0.15 --far 1.35
+python scripts/view.py outputs/quad/*.rrd
+```
+
+四目模式使用 FFS 和 YOLO 手套权重，自动跟随双手，逐帧导出到 `outputs/quad/`。当前只有前置双目支持手动框选 `--select`。
+
 ## 1. 安装环境
 
 本项目在 Ubuntu 22.04 x86_64、Python 3.12、RTX 5060 Laptop 上做过短片段测试。默认 FFS 和手部检测使用 NVIDIA GPU。测试环境的 PyTorch 为 2.11.0+cu130，请先确认 `nvidia-smi` 可用。首次安装需要下载数 GB 的依赖。
@@ -104,7 +118,7 @@ python scripts/ego_cloud.py "$MCAP" \
 - `--headless` 关闭预览，不能与鼠标框选同时使用。用 `--frames 60` 做短测。用 `--rrd /tmp/demo.rrd` 自定义文件名。
 - `--near` 和 `--far` 单位为米，沿前左相机光轴测量。框选在视差估计后进行。
 
-### 自动跟随双手
+### 前置双目 · 自动跟随双手
 
 前置双目快速预览可用下列命令。去掉 `--no-rrd` 即可逐帧导出。
 
@@ -115,10 +129,27 @@ python scripts/ego_cloud.py "$MCAP" --hands --no-rrd \
 
 双目和四目都支持 `--margin`，单位为米，默认每侧扩展 36 cm。想扩大到每侧 45 cm，可改为 `--margin 0.45`。
 
-四目高质量处理用下列命令，支持一次传入多段录像。结果保存在 `outputs/quad/`，不需要手动生成中间文件。处理速度通常低于录制帧率。
+### 四目融合 · 双手动态 ROI、去噪防抖与 RRD 导出
+
+先用前 48 帧验证四目处理和回放。短测文件会单独保存在 `outputs/quad-test/`。
+
+```bash
+python scripts/ego_quad.py "$MCAP" --frames 48 --output outputs/quad-test
+python scripts/view.py rrd verify outputs/quad-test/*.rrd
+python scripts/view.py outputs/quad-test/*.rrd
+```
+
+完整处理单段录像时省略 `--frames`。结果保存在 `outputs/quad/`，处理速度通常低于录制帧率。
 
 ```bash
 python scripts/ego_quad.py "$MCAP" \
+    --margin 0.36 --near 0.15 --far 1.35
+```
+
+批量处理 `ego_datasets/` 下的所有四目录像，每段生成一个文件。
+
+```bash
+python scripts/ego_quad.py ego_datasets/*.xhe.mcap \
     --margin 0.36 --near 0.15 --far 1.35
 ```
 
