@@ -6,10 +6,10 @@
 
 本项目在 Ubuntu 22.04 x86_64、Python 3.12、RTX 5060 Laptop 上做过短片段测试。默认 FFS 和手部检测使用 NVIDIA GPU。测试环境的 PyTorch 为 2.11.0+cu130，请先确认 `nvidia-smi` 可用。首次安装需要下载数 GB 的依赖。
 
-先把下面的地址替换为维护者提供的 Git 仓库地址。已经拉取代码的用户直接进入仓库根目录。
+首次使用时运行以下命令。已有本地副本的用户直接进入仓库根目录。
 
 ```bash
-git clone <仓库地址> ego-stereo-cloud
+git clone https://github.com/XenseRobotics-AI/ego-stereo-cloud.git
 cd ego-stereo-cloud
 ```
 
